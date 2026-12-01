@@ -627,16 +627,34 @@ async function verifyBookingExists(member_id, slot_date, slot_time) {
 }
 
 // ===================== DATA LOAD =====================
+// Safe fetch: returns [] on error so one bad table never breaks the whole load
+async function safeFetch(table, options = {}) {
+  try {
+    const result = await sbFetch(table, options);
+    return Array.isArray(result) ? result : [];
+  } catch (e) {
+    console.error(`loadAll: failed to fetch "${table}":`, e.message);
+    return [];
+  }
+}
+
 async function loadAll() {
   try {
-    [allMembers, allBookings, allBlocks, allAnnouncements, allWaitlist] = await Promise.all([
-      sbFetch('members',       { filter: '?order=name.asc' }),
-      sbFetch('bookings',      { filter: '?order=slot_date.asc,slot_time.asc' }),
-      sbFetch('blocked_slots', { filter: '?order=block_date.asc' }),
-      sbFetch('announcements', { filter: '?order=created_at.desc' }),
-      sbFetch('waitlist',      { filter: '?order=slot_date.asc,slot_time.asc,created_at.asc' }),
+    // Each table fetches independently — one failure won't block the others
+    const [members, bookings, blocks, announcements, waitlist] = await Promise.all([
+      safeFetch('members',       { filter: '?order=name.asc' }),
+      safeFetch('bookings',      { filter: '?order=slot_date.asc,slot_time.asc' }),
+      safeFetch('blocked_slots', { filter: '?order=block_date.asc' }),
+      safeFetch('announcements', { filter: '?order=created_at.desc' }),
+      safeFetch('waitlist',      { filter: '?order=slot_date.asc,slot_time.asc,created_at.asc' }),
     ]);
-    // CRITICAL: always re-sync currentMember from fresh DB data
+    allMembers       = members;
+    allBookings      = bookings;
+    allBlocks        = blocks;
+    allAnnouncements = announcements;
+    allWaitlist      = waitlist;
+
+    // CRITICAL: always re-sync currentMember from fresh DB data after load
     if (currentMember) {
       const fresh = allMembers.find(m => String(m.id) === String(currentMember.id));
       if (fresh) currentMember = fresh;
