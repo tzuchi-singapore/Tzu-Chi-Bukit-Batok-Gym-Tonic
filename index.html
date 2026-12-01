@@ -648,8 +648,11 @@ async function loadAll() {
       safeFetch('announcements', { filter: '?order=created_at.desc' }),
       safeFetch('waitlist',      { filter: '?order=slot_date.asc,slot_time.asc,created_at.asc' }),
     ]);
-    allMembers       = members;
-    allBookings      = bookings;
+    // GUARD: Supabase RLS may return HTTP 200 + [] when SELECT is blocked.
+    // If we had data before and now get none, keep the old data to avoid silently
+    // wiping the UI. Optimistic updates in bookSlot/cancelBooking already keep state correct.
+    if (members.length > 0 || allMembers.length === 0)   allMembers   = members;
+    if (bookings.length > 0 || allBookings.length === 0)  allBookings  = bookings;
     allBlocks        = blocks;
     allAnnouncements = announcements;
     allWaitlist      = waitlist;
@@ -976,8 +979,23 @@ async function bookSlot(date, time) {
         });
       }
     }
+    // OPTIMISTIC UPDATE: add booking to local state immediately so UI shows it
+    // even if the subsequent loadAll() SELECT returns [] due to RLS issues.
+    const optimisticBooking = {
+      id: 'optimistic-' + Date.now(),
+      member_id: currentMember.id,
+      slot_date: date,
+      slot_time: time,
+      is_mia: false,
+      created_at: new Date().toISOString()
+    };
+    allBookings = [...allBookings, optimisticBooking];
+    if (currentMember.balance_sessions !== null) currentMember.balance_sessions = Math.max(0, (currentMember.balance_sessions || 0) - 1);
+    renderBookGrid();
+    renderMyBookings();
+    updateMemberInfo();
     showToast('Booking confirmed! 🎉', 'success');
-    await loadAll(); // re-syncs currentMember, timetable, book grid
+    await loadAll(); // re-syncs from DB; if SELECT is blocked, guard above keeps allBookings
   } catch (e) {
     console.error(e);
     showToast('Booking failed: ' + e.message, 'error');
@@ -989,6 +1007,10 @@ async function cancelBooking(bookingId) {
   try {
     const bk = allBookings.find(b => String(b.id) === String(bookingId));
     await sbFetch('bookings', { method: 'DELETE', filter: `?id=eq.${bookingId}` });
+    // OPTIMISTIC UPDATE: remove booking from local state immediately so UI updates
+    allBookings = allBookings.filter(b => String(b.id) !== String(bookingId));
+    renderBookGrid();
+    renderMyBookings();
     // Restore balance only for real (non-MIA) bookings
     if (bk && !bk.is_mia) {
       // Fetch FRESH member data from DB before restoring (avoid stale cache)
@@ -1482,6 +1504,9 @@ async function adminAddBooking() {
       showToast('⚠️ Booking added but 0 sessions remaining — balance not deducted.', 'warning');
       await loadAll(); loadAdminBookings(); return;
     }
+    // Optimistic update so grid reflects booking immediately
+    allBookings = [...allBookings, { id: 'opt-' + Date.now(), member_id: mid, slot_date: date, slot_time: time, is_mia: false, created_at: new Date().toISOString() }];
+    renderBookGrid();
     showToast('Booking added ✅', 'success');
     await loadAll(); loadAdminBookings();
   } catch (e) { console.error(e); showToast('Failed: ' + e.message, 'error'); }
@@ -1597,6 +1622,8 @@ async function adminBulkBooking() {
           bal--;
           await sbFetch('members', { method: 'PATCH', filter: `?id=eq.${mid}`, body: { balance_sessions: bal } });
         }
+        // Optimistic update — add to local state so weekly-limit check sees it immediately
+        allBookings = [...allBookings, { id: 'opt-' + Date.now() + '-' + ds, member_id: mid, slot_date: ds, slot_time: time, is_mia: false, created_at: new Date().toISOString() }];
         weeklyAdded[weekKey] = (weeklyAdded[weekKey] || 0) + 1;
         booked++;
       } else {
