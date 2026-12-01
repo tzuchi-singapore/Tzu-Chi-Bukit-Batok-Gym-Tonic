@@ -265,15 +265,37 @@ td{padding:5px 3px;text-align:center;border:1px solid #e8eaf0;vertical-align:top
 
   <div id="admin-bookings" class="admin-subsection" style="display:none">
     <div class="card">
-      <h3>View All Bookings</h3>
-      <label>Filter by Member</label>
-      <select id="admin-filter-member"><option value="">All Members</option></select>
-      <div style="display:flex;gap:8px;margin-bottom:10px">
+      <h3>📋 All Bookings</h3>
+      <!-- Month filter -->
+      <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
         <div id="abwbtn-this" class="mbtn active" onclick="selectAdminMonth('this')">This Month</div>
         <div id="abwbtn-next" class="mbtn" onclick="selectAdminMonth('next')">Next Month</div>
+        <div id="abwbtn-custom" class="mbtn" onclick="selectAdminMonth('custom')" style="flex-shrink:0;">📅 Pick Date</div>
       </div>
-      <button onclick="loadAdminBookings()" style="padding:8px 16px;background:#1a5c45;color:#fff;border:none;border-radius:8px;font-size:14px;font-weight:700;font-family:Nunito,sans-serif;cursor:pointer;">Refresh</button>
-      <div id="admin-bookings-list" style="margin-top:10px"></div>
+      <!-- Date range picker (shown when "Pick Date" selected) -->
+      <div id="admin-date-range" style="display:none;gap:8px;margin-bottom:12px;flex-wrap:wrap;align-items:center;">
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <label style="font-size:13px;font-weight:600;margin:0;">From</label>
+          <input type="date" id="admin-filter-from" oninput="loadAdminBookings()" style="margin:0;padding:7px 10px;font-size:13px;flex:1;min-width:130px;">
+          <label style="font-size:13px;font-weight:600;margin:0;">To</label>
+          <input type="date" id="admin-filter-to" oninput="loadAdminBookings()" style="margin:0;padding:7px 10px;font-size:13px;flex:1;min-width:130px;">
+        </div>
+      </div>
+      <!-- Member + status filter row -->
+      <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
+        <select id="admin-filter-member" onchange="loadAdminBookings()" style="flex:1;min-width:140px;margin:0;padding:9px 12px;font-size:13px;">
+          <option value="">👥 All Members</option>
+        </select>
+        <select id="admin-filter-status" onchange="loadAdminBookings()" style="flex:0 0 140px;margin:0;padding:9px 12px;font-size:13px;">
+          <option value="">All Bookings</option>
+          <option value="active">✅ Active only</option>
+          <option value="mia">🔴 MIA only</option>
+        </select>
+      </div>
+      <!-- Summary bar -->
+      <div id="admin-booking-summary" style="background:var(--gold-pale);border:1px solid var(--gold-light);border-radius:8px;padding:10px 14px;margin-bottom:10px;font-size:13px;font-weight:600;color:var(--navy);display:none;"></div>
+      <button onclick="loadAdminBookings()" style="padding:8px 16px;background:#1a5c45;color:#fff;border:none;border-radius:8px;font-size:14px;font-weight:700;cursor:pointer;margin-bottom:8px;">🔄 Refresh</button>
+      <div id="admin-bookings-list" style="margin-top:4px"></div>
     </div>
 
 <div class="card">
@@ -589,6 +611,21 @@ async function sbFetch(table, options = {}) {
   return null;
 }
 
+// Verify a booking was actually saved in DB (works even if RLS blocks SELECT after INSERT)
+// Returns true if the booking row exists, false if not found
+async function verifyBookingExists(member_id, slot_date, slot_time) {
+  try {
+    const rows = await sbFetch('bookings', {
+      filter: `?member_id=eq.${member_id}&slot_date=eq.${slot_date}&slot_time=eq.${slot_time}&is_mia=eq.false`
+    });
+    return rows && rows.length > 0;
+  } catch (e) {
+    // If we can't verify (RLS blocks SELECT), assume it was saved and log warning
+    console.warn('Could not verify booking existence:', e.message);
+    return true; // conservative: don't block balance deduction if we can't check
+  }
+}
+
 // ===================== DATA LOAD =====================
 async function loadAll() {
   try {
@@ -901,14 +938,25 @@ async function bookSlot(date, time) {
       method: 'POST',
       body: { member_id: currentMember.id, slot_date: date, slot_time: time, is_mia: false }
     });
-    // Deduct balance
+    // VERIFY the booking was actually saved before deducting balance
+    const saved = await verifyBookingExists(currentMember.id, date, time);
+    if (!saved) {
+      showToast('Booking could not be saved. Please try again or contact staff.', 'error');
+      await loadAll();
+      return;
+    }
+    // Deduct balance only after confirmed booking exists
     if (currentMember.balance_sessions !== null) {
-      const newBal = currentMember.balance_sessions - 1;
-      await sbFetch('members', {
-        method: 'PATCH',
-        filter: `?id=eq.${currentMember.id}`,
-        body: { balance_sessions: newBal }
-      });
+      // Fetch fresh balance to avoid stale-cache issues
+      const freshMember = await sbFetch('members', { filter: `?id=eq.${currentMember.id}` });
+      const currentBal = (freshMember && freshMember[0]?.balance_sessions) ?? currentMember.balance_sessions;
+      if (currentBal > 0) {
+        await sbFetch('members', {
+          method: 'PATCH',
+          filter: `?id=eq.${currentMember.id}`,
+          body: { balance_sessions: currentBal - 1 }
+        });
+      }
     }
     showToast('Booking confirmed! 🎉', 'success');
     await loadAll(); // re-syncs currentMember, timetable, book grid
@@ -1269,29 +1317,97 @@ function showAdminTab(name, el) {
 
 // Admin view bookings list
 function loadAdminBookings() {
-  const fm = document.getElementById('admin-filter-member')?.value;
-  const { year, month } = getMonthInfo(adminMonth);
-  let bks = allBookings.filter(b => {
-    const d = parseLocalDate(b.slot_date);
-    return d.getFullYear() === year && d.getMonth() === month;
-  });
-  if (fm) bks = bks.filter(b => String(b.member_id) === fm);
-  const list = document.getElementById('admin-bookings-list'); if (!list) return;
-  list.innerHTML = bks.map(b => {
-    const m = allMembers.find(x => String(x.id) === String(b.member_id));
-    return `<div class="booking-item">
-      <div class="booking-info">
-        <div class="booking-time">${m?.name || '?'} – ${b.slot_time}</div>
-        <div class="booking-day">${b.slot_date} ${b.is_mia ? '🔴 MIA' : ''}</div>
+  const fm     = document.getElementById('admin-filter-member')?.value || '';
+  const fstat  = document.getElementById('admin-filter-status')?.value || '';
+  const list   = document.getElementById('admin-bookings-list'); if (!list) return;
+  const sumBar = document.getElementById('admin-booking-summary');
+
+  let bks = [];
+  if (adminMonth === 'custom') {
+    const from = document.getElementById('admin-filter-from')?.value;
+    const to   = document.getElementById('admin-filter-to')?.value;
+    if (!from && !to) {
+      list.innerHTML = '<p style="font-size:13px;color:#888">Select a date range above.</p>';
+      if (sumBar) sumBar.style.display = 'none';
+      return;
+    }
+    bks = allBookings.filter(b => {
+      if (from && b.slot_date < from) return false;
+      if (to   && b.slot_date > to)   return false;
+      return true;
+    });
+  } else {
+    const { year, month } = getMonthInfo(adminMonth);
+    bks = allBookings.filter(b => {
+      const d = parseLocalDate(b.slot_date);
+      return d.getFullYear() === year && d.getMonth() === month;
+    });
+  }
+
+  if (fm)    bks = bks.filter(b => String(b.member_id) === fm);
+  if (fstat === 'active') bks = bks.filter(b => !b.is_mia);
+  if (fstat === 'mia')    bks = bks.filter(b => b.is_mia);
+
+  // Sort by date then time
+  bks.sort((a, b) => a.slot_date.localeCompare(b.slot_date) || a.slot_time.localeCompare(b.slot_time));
+
+  // Summary bar
+  const totalActive = bks.filter(b => !b.is_mia).length;
+  const totalMia    = bks.filter(b =>  b.is_mia).length;
+  if (sumBar) {
+    sumBar.style.display = bks.length ? 'block' : 'none';
+    sumBar.innerHTML = `Total: <strong>${bks.length}</strong> booking${bks.length !== 1 ? 's' : ''} &nbsp;|&nbsp; ✅ Active: <strong>${totalActive}</strong> &nbsp;|&nbsp; 🔴 MIA: <strong>${totalMia}</strong>`;
+  }
+
+  if (!bks.length) {
+    list.innerHTML = `<p style="font-size:13px;color:#888;padding:12px 0">No bookings found for the selected filter.</p>`;
+    return;
+  }
+
+  // Group by date
+  const byDate = {};
+  bks.forEach(b => { (byDate[b.slot_date] = byDate[b.slot_date] || []).push(b); });
+
+  list.innerHTML = Object.keys(byDate).sort().map(date => {
+    const dayBks = byDate[date];
+    const d = parseLocalDate(date);
+    const dayName = d.toLocaleDateString('en-SG', { weekday: 'short', day: 'numeric', month: 'short' });
+    const rows = dayBks.map(b => {
+      const mem = allMembers.find(x => String(x.id) === String(b.member_id));
+      return `<div class="booking-item" style="margin:4px 0;padding:8px 12px;background:${b.is_mia ? '#fff5f5' : '#f8fffe'};border-left:3px solid ${b.is_mia ? 'var(--red)' : 'var(--jade)'};border-radius:6px;">
+        <div class="booking-info">
+          <div class="booking-time" style="font-size:14px;">${mem?.name || '?'} &nbsp;<span style="font-size:12px;color:var(--text-muted)">${b.slot_time}</span></div>
+          <div class="booking-day" style="font-size:12px;">${mem?.member_type === 'maintenance' ? '🟡 Maint.' : '🟢 Normal'} ${b.is_mia ? '&nbsp;<strong style="color:var(--red)">MIA</strong>' : ''}</div>
+        </div>
+        <button class="btn btn-danger btn-sm" onclick="adminRemoveBooking('${b.id}')" style="font-size:12px;padding:4px 8px;">Remove</button>
+      </div>`;
+    }).join('');
+    return `<div style="margin-bottom:14px;">
+      <div style="font-size:13px;font-weight:700;color:var(--navy-mid);padding:6px 10px;background:var(--cream-dark);border-radius:6px;margin-bottom:4px;">
+        📅 ${dayName} &nbsp;<span style="font-weight:400;font-size:12px;color:var(--text-muted)">${dayBks.length} booking${dayBks.length !== 1 ? 's' : ''}</span>
       </div>
-      <button class="btn btn-danger btn-sm" onclick="adminRemoveBooking('${b.id}')">Remove</button>
+      ${rows}
     </div>`;
-  }).join('') || `<p style="font-size:13px;color:#888">No bookings in ${monthLabel(adminMonth)}.</p>`;
+  }).join('');
 }
+
 function selectAdminMonth(w) {
   adminMonth = w;
-  document.getElementById('abwbtn-this').className = 'mbtn' + (w === 'this' ? ' active' : '');
-  document.getElementById('abwbtn-next').className = 'mbtn' + (w === 'next' ? ' active' : '');
+  document.getElementById('abwbtn-this').className   = 'mbtn' + (w === 'this'   ? ' active' : '');
+  document.getElementById('abwbtn-next').className   = 'mbtn' + (w === 'next'   ? ' active' : '');
+  document.getElementById('abwbtn-custom').className = 'mbtn' + (w === 'custom' ? ' active' : '');
+  const rangeEl = document.getElementById('admin-date-range');
+  if (rangeEl) rangeEl.style.display = w === 'custom' ? 'flex' : 'none';
+  // Pre-fill date range with this/next month boundaries for convenience
+  if (w !== 'custom') {
+    const { year, month } = getMonthInfo(w);
+    const from = new Date(year, month, 1);
+    const to   = new Date(year, month + 1, 0);
+    const fEl = document.getElementById('admin-filter-from');
+    const tEl = document.getElementById('admin-filter-to');
+    if (fEl) fEl.value = fmtDate(from);
+    if (tEl) tEl.value = fmtDate(to);
+  }
   loadAdminBookings();
 }
 
@@ -1302,7 +1418,9 @@ async function adminRemoveBooking(id) {
     const bk = allBookings.find(b => String(b.id) === String(id));
     await sbFetch('bookings', { method: 'DELETE', filter: `?id=eq.${id}` });
     if (bk && !bk.is_mia) {
-      const owner = allMembers.find(m => String(m.id) === String(bk.member_id));
+      // Fetch FRESH member balance from DB before restoring
+      const freshMembers = await sbFetch('members', { filter: `?id=eq.${bk.member_id}` });
+      const owner = freshMembers && freshMembers[0];
       if (owner && owner.balance_sessions !== null) {
         await sbFetch('members', {
           method: 'PATCH', filter: `?id=eq.${owner.id}`,
@@ -1312,7 +1430,6 @@ async function adminRemoveBooking(id) {
     }
     showToast('Booking removed ✅', 'success');
     await loadAll();
-    // Auto-promote from waitlist
     if (bk && !bk.is_mia) {
       await promoteFromWaitlist(bk.slot_date, bk.slot_time);
       await loadAll();
@@ -1328,30 +1445,24 @@ async function adminAddBooking() {
   const time = document.getElementById('admin-add-time').value;
   if (!mid || !date || !time) { showToast('Fill all fields', 'warning'); return; }
   try {
-    // Use returning:true to confirm the booking was actually inserted
-    const result = await sbFetch('bookings', {
-      method: 'POST',
-      body: { member_id: mid, slot_date: date, slot_time: time, is_mia: false },
-      returning: true
-    });
-    if (!result || result.length === 0) {
-      showToast('Booking not saved (possible duplicate or permission issue).', 'error');
+    await sbFetch('bookings', { method: 'POST', body: { member_id: mid, slot_date: date, slot_time: time, is_mia: false } });
+    // VERIFY the booking was actually saved in DB before deducting balance
+    const saved = await verifyBookingExists(mid, date, time);
+    if (!saved) {
+      showToast('⚠️ Booking not saved — possible duplicate or permission issue. Balance not changed.', 'error');
       await loadAll(); loadAdminBookings(); return;
     }
-    // Only deduct balance after confirming booking was inserted
-    // Fetch fresh member balance to avoid stale-cache over-deduction
+    // Fetch FRESH member balance from DB (never use stale cached value)
     const freshMembers = await sbFetch('members', { filter: `?id=eq.${mid}` });
     const member = freshMembers && freshMembers[0];
-    if (member && member.balance_sessions !== null) {
-      if (member.balance_sessions > 0) {
-        await sbFetch('members', {
-          method: 'PATCH', filter: `?id=eq.${mid}`,
-          body: { balance_sessions: member.balance_sessions - 1 }
-        });
-      } else {
-        showToast('⚠️ Booking added but member has 0 sessions — balance not deducted.', 'warning');
-        await loadAll(); loadAdminBookings(); return;
-      }
+    if (member && member.balance_sessions !== null && member.balance_sessions > 0) {
+      await sbFetch('members', {
+        method: 'PATCH', filter: `?id=eq.${mid}`,
+        body: { balance_sessions: member.balance_sessions - 1 }
+      });
+    } else if (member && member.balance_sessions === 0) {
+      showToast('⚠️ Booking added but 0 sessions remaining — balance not deducted.', 'warning');
+      await loadAll(); loadAdminBookings(); return;
     }
     showToast('Booking added ✅', 'success');
     await loadAll(); loadAdminBookings();
@@ -1460,25 +1571,18 @@ async function adminBulkBooking() {
     }
 
     try {
-      // Use returning:true so we can CONFIRM the booking row was actually inserted
-      const result = await sbFetch('bookings', {
-        method: 'POST',
-        body: { member_id: mid, slot_date: ds, slot_time: time, is_mia: false },
-        returning: true
-      });
-
-      // Only deduct balance if booking was actually confirmed in DB
-      if (result && result.length > 0) {
+      await sbFetch('bookings', { method: 'POST', body: { member_id: mid, slot_date: ds, slot_time: time, is_mia: false } });
+      // VERIFY booking was actually saved in DB before deducting balance
+      const saved = await verifyBookingExists(mid, ds, time);
+      if (saved) {
         if (bal !== null) {
           bal--;
           await sbFetch('members', { method: 'PATCH', filter: `?id=eq.${mid}`, body: { balance_sessions: bal } });
         }
-        // Track this week's addition locally so the next slot in same week sees it
         weeklyAdded[weekKey] = (weeklyAdded[weekKey] || 0) + 1;
         booked++;
       } else {
-        // POST returned empty — booking not inserted (RLS or constraint silently rejected)
-        console.warn(`Bulk booking: POST succeeded but no row returned for ${ds} ${time}. Skipping balance deduction.`);
+        console.warn(`Bulk booking: row not found in DB after POST for ${ds} ${time} — balance not deducted.`);
         skipped++;
       }
     } catch (e) {
