@@ -661,14 +661,18 @@ async function loadAll() {
     allAnnouncements = announcements;
     allWaitlist      = waitlist;
 
-    // Re-sync currentMember from fresh DB data — but only update fields that
-    // won't conflict with our optimistic balance deduction
+    // Re-sync currentMember from fresh DB data, but PRESERVE our optimistic balance.
+    // If DB returns a higher balance than what we have locally, it means our PATCH
+    // hasn't been reflected yet — keep the lower local value to avoid showing wrong balance.
     if (currentMember) {
       const fresh = allMembers.find(m => String(m.id) === String(currentMember.id));
       if (fresh) {
-        // Only adopt fresh balance if it differs meaningfully (DB confirmed the deduction)
-        // If fresh shows same balance as before our deduction, keep our optimistic value
-        currentMember = fresh;
+        const localBal = currentMember.balance_sessions;
+        currentMember = { ...fresh };
+        // Keep whichever balance is lower (our optimistic deduction vs DB)
+        if (localBal !== null && fresh.balance_sessions !== null && localBal < fresh.balance_sessions) {
+          currentMember.balance_sessions = localBal;
+        }
       }
     }
 
