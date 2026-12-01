@@ -925,7 +925,9 @@ async function cancelBooking(bookingId) {
     await sbFetch('bookings', { method: 'DELETE', filter: `?id=eq.${bookingId}` });
     // Restore balance only for real (non-MIA) bookings
     if (bk && !bk.is_mia) {
-      const owner = allMembers.find(m => String(m.id) === String(bk.member_id));
+      // Fetch FRESH member data from DB before restoring (avoid stale cache)
+      const freshMembers = await sbFetch('members', { filter: `?id=eq.${bk.member_id}` });
+      const owner = freshMembers && freshMembers[0];
       if (owner && owner.balance_sessions !== null) {
         await sbFetch('members', {
           method: 'PATCH',
@@ -1326,14 +1328,30 @@ async function adminAddBooking() {
   const time = document.getElementById('admin-add-time').value;
   if (!mid || !date || !time) { showToast('Fill all fields', 'warning'); return; }
   try {
-    await sbFetch('bookings', { method: 'POST', body: { member_id: mid, slot_date: date, slot_time: time, is_mia: false } });
-    // Deduct balance
-    const member = allMembers.find(m => String(m.id) === mid);
-    if (member && member.balance_sessions !== null && member.balance_sessions > 0) {
-      await sbFetch('members', {
-        method: 'PATCH', filter: `?id=eq.${mid}`,
-        body: { balance_sessions: member.balance_sessions - 1 }
-      });
+    // Use returning:true to confirm the booking was actually inserted
+    const result = await sbFetch('bookings', {
+      method: 'POST',
+      body: { member_id: mid, slot_date: date, slot_time: time, is_mia: false },
+      returning: true
+    });
+    if (!result || result.length === 0) {
+      showToast('Booking not saved (possible duplicate or permission issue).', 'error');
+      await loadAll(); loadAdminBookings(); return;
+    }
+    // Only deduct balance after confirming booking was inserted
+    // Fetch fresh member balance to avoid stale-cache over-deduction
+    const freshMembers = await sbFetch('members', { filter: `?id=eq.${mid}` });
+    const member = freshMembers && freshMembers[0];
+    if (member && member.balance_sessions !== null) {
+      if (member.balance_sessions > 0) {
+        await sbFetch('members', {
+          method: 'PATCH', filter: `?id=eq.${mid}`,
+          body: { balance_sessions: member.balance_sessions - 1 }
+        });
+      } else {
+        showToast('⚠️ Booking added but member has 0 sessions — balance not deducted.', 'warning');
+        await loadAll(); loadAdminBookings(); return;
+      }
     }
     showToast('Booking added ✅', 'success');
     await loadAll(); loadAdminBookings();
@@ -1399,10 +1417,19 @@ async function adminBulkBooking() {
   const candidates = getBulkCandidates();
   if (!candidates.length) { showToast('No candidate dates found.', 'warning'); return; }
 
+  // Get fresh member data from DB before starting (avoid stale cache)
+  await loadAll();
+  const member = allMembers.find(m => String(m.id) === mid);
+  if (!member) { showToast('Member not found.', 'error'); return; }
+  const maxPerWeek = member.member_type === 'maintenance' ? 2 : 3;
+
   const now = new Date();
   let booked = 0, skipped = 0;
-  // Track balance locally as we deduct
-  let bal = allMembers.find(m => String(m.id) === mid)?.balance_sessions ?? null;
+  // Track balance locally as we deduct (starting from fresh DB value)
+  let bal = member.balance_sessions ?? null;
+  // Track bookings added this session locally (by week) so weekly limit is enforced
+  // even before loadAll() refreshes allBookings. Key: "YYYY-WW" → count
+  const weeklyAdded = {};
 
   showToast('Processing…', 'info');
 
@@ -1411,21 +1438,53 @@ async function adminBulkBooking() {
     const db  = allBlocks.find(b => b.block_date === ds && !b.block_time);
     const sb  = allBlocks.find(b => b.block_date === ds && b.block_time === time);
     const bks = allBookings.filter(b => b.slot_date === ds && b.slot_time === time);
+
+    // Check: slot blocked, already booked, slot full, or past
     if (db || sb || bks.some(b => String(b.member_id) === mid) || bks.length >= MAX_PER_SLOT || now >= new Date(`${ds}T${to24(time)}`)) {
       skipped++; continue;
     }
+
+    // Check weekly booking limit (using DB data + locally tracked additions this run)
+    const weekDates = getWeekDatesFor(ds);
+    const weekKey   = weekDates[0]; // Monday of that week as key
+    const dbWeekBks = allBookings.filter(b => String(b.member_id) === mid && weekDates.includes(b.slot_date) && !b.is_mia).length;
+    const localAdded = weeklyAdded[weekKey] || 0;
+    if (dbWeekBks + localAdded >= maxPerWeek) {
+      skipped++; continue; // weekly limit reached for this week
+    }
+
+    // Check balance
     if (bal !== null && bal <= 0) {
       showToast(`⚡ Stopped – no sessions left. ${booked} booked, ${skipped} skipped.`, 'error');
       await loadAll(); updateBulkPreview(); return;
     }
+
     try {
-      await sbFetch('bookings', { method: 'POST', body: { member_id: mid, slot_date: ds, slot_time: time, is_mia: false } });
-      if (bal !== null) {
-        bal--;
-        await sbFetch('members', { method: 'PATCH', filter: `?id=eq.${mid}`, body: { balance_sessions: bal } });
+      // Use returning:true so we can CONFIRM the booking row was actually inserted
+      const result = await sbFetch('bookings', {
+        method: 'POST',
+        body: { member_id: mid, slot_date: ds, slot_time: time, is_mia: false },
+        returning: true
+      });
+
+      // Only deduct balance if booking was actually confirmed in DB
+      if (result && result.length > 0) {
+        if (bal !== null) {
+          bal--;
+          await sbFetch('members', { method: 'PATCH', filter: `?id=eq.${mid}`, body: { balance_sessions: bal } });
+        }
+        // Track this week's addition locally so the next slot in same week sees it
+        weeklyAdded[weekKey] = (weeklyAdded[weekKey] || 0) + 1;
+        booked++;
+      } else {
+        // POST returned empty — booking not inserted (RLS or constraint silently rejected)
+        console.warn(`Bulk booking: POST succeeded but no row returned for ${ds} ${time}. Skipping balance deduction.`);
+        skipped++;
       }
-      booked++;
-    } catch (e) { console.error(e); skipped++; }
+    } catch (e) {
+      console.error('Bulk booking error:', e);
+      skipped++;
+    }
   }
   await loadAll(); updateBulkPreview();
   showToast(`⚡ Done: ${booked} booked, ${skipped} skipped.`, booked > 0 ? 'success' : 'error');
@@ -1439,9 +1498,14 @@ async function addMember() {
   const bal    = parseInt(document.getElementById('new-member-balance').value) || 0;
   const expiry = document.getElementById('new-member-expiry').value;
   if (!name || !pass) { showToast('Name and password required', 'warning'); return; }
-  await sbFetch('members', { method: 'POST', body: { name, password: pass, member_type: type, balance_sessions: bal, expiry_date: expiry || null } });
-  showToast('Member added', 'success');
-  await loadAll(); renderAdminMembers();
+  try {
+    await sbFetch('members', { method: 'POST', body: { name, password: pass, member_type: type, balance_sessions: bal, expiry_date: expiry || null } });
+    showToast('Member added ✅', 'success');
+    await loadAll(); renderAdminMembers();
+  } catch (e) {
+    console.error('Add member failed:', e);
+    showToast('Failed to add member: ' + e.message, 'error');
+  }
 }
 async function removeMember(id) {
   if (!confirm('Remove this member?')) return;
