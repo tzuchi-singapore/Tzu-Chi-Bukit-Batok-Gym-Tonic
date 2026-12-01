@@ -318,8 +318,8 @@ td{padding:5px 3px;text-align:center;border:1px solid #e8eaf0;vertical-align:top
       <label>Password</label><input type="text" id="new-member-pass" placeholder="Password">
       <label>Type</label>
       <select id="new-member-type">
-        <option value="normal">Normal (2x/week)</option>
-        <option value="maintenance">Maintenance (1x/week)</option>
+        <option value="normal">Normal (3x/week)</option>
+        <option value="maintenance">Maintenance (2x/week)</option>
       </select>
       <label>Sessions Balance</label><input type="number" id="new-member-balance" value="20">
       <label>Expiry Date</label><input type="date" id="new-member-expiry">
@@ -387,8 +387,8 @@ td{padding:5px 3px;text-align:center;border:1px solid #e8eaf0;vertical-align:top
     <label>Password</label><input type="text" id="edit-member-pass">
     <label>Type</label>
     <select id="edit-member-type">
-      <option value="normal">Normal (2x/week)</option>
-      <option value="maintenance">Maintenance (1x/week)</option>
+      <option value="normal">Normal (3x/week)</option>
+      <option value="maintenance">Maintenance (2x/week)</option>
     </select>
     <label>Sessions Balance</label><input type="number" id="edit-member-balance">
     <label>Expiry Date</label><input type="date" id="edit-member-expiry">
@@ -822,14 +822,14 @@ function renderBookGrid() {
         } else if (isPast) {
           html += `<span style="font-size:11px;color:#bbb">Closed</span>`;
         } else if (myBk) {
-          // Member already booked this slot – show cancel if ≥ 1hr before
-          const canCancel = now < new Date(slotDT.getTime() - 60 * 60000);
+          // Member already booked this slot – show cancel if ≥ 12hrs before
+          const canCancel = now < new Date(slotDT.getTime() - 12 * 60 * 60000);
           html += canCancel
             ? `<button onclick="cancelBooking('${myBk.id}')" style="font-size:12px;padding:5px 10px;background:#c0392b;color:#fff;border:none;border-radius:6px;font-weight:700;cursor:pointer;">Cancel ✕</button>`
             : `<span style="font-size:11px;color:var(--jade-dark);font-weight:700">✅ Booked</span>`;
         } else if (myWl) {
           // Member is on waitlist for this slot
-          const canCancelWl = now < new Date(slotDT.getTime() - 60 * 60000);
+          const canCancelWl = now < new Date(slotDT.getTime() - 12 * 60 * 60000);
           html += `<span class="wl-badge">⏳ #${myWlPos} Waitlist</span>`;
           if (canCancelWl) {
             html += `&nbsp;<button class="wl-cancel-btn" onclick="cancelWaitlist('${myWl.id}')">✕</button>`;
@@ -1089,7 +1089,7 @@ function renderMyWaitlist() {
     const pos = slotWl.findIndex(x => String(x.member_id) === String(currentMember.id)) + 1;
     const total = slotWl.length;
     const slotDT = new Date(`${w.slot_date}T${to24(w.slot_time)}`);
-    const canCancel = now < new Date(slotDT.getTime() - 60 * 60000);
+    const canCancel = now < new Date(slotDT.getTime() - 12 * 60 * 60000);
     return `<div class="wl-item">
       <div class="wl-info">
         <div class="wl-time">⏳ ${w.slot_time} — Position <span class="wl-position">${pos}</span> of ${total}</div>
@@ -1128,7 +1128,7 @@ function renderMyBookings() {
   list.innerHTML = mine.map(b => {
     const slotDT    = new Date(`${b.slot_date}T${to24(b.slot_time)}`);
     const isPast    = now > slotDT;
-    const canCancel = !b.is_mia && !isPast && now < new Date(slotDT.getTime() - 60 * 60000);
+    const canCancel = !b.is_mia && !isPast && now < new Date(slotDT.getTime() - 12 * 60 * 60000);
     const status    = b.is_mia ? '🔴 MIA' : (isPast ? '✅ Done' : '📌 Upcoming');
     return `<div class="booking-item">
       <div class="booking-info">
@@ -1586,9 +1586,9 @@ async function getCourtBotReply(msg) {
   if (m.includes('class') || m.includes('schedule') || m.includes('time'))
     return 'Classes: Mon–Fri 8:30am–4:20pm (9 slots), Sat 8:30am–11:00am (4 slots).';
   if (m.includes('rule') || m.includes('book') || m.includes('limit'))
-    return 'Max 6/slot. Normal=2x/week, Maintenance=1x/week. Max 1 class/day. Book current or next month. Closes 5 min before class.';
+    return 'Max 6/slot. Normal=3x/week, Maintenance=2x/week. Max 1 class/day. Book current or next month. Closes 5 min before class.';
   if (m.includes('cancel'))
-    return 'Cancel up to 1 hour before class. Within 1 hour — no cancellation allowed.';
+    return 'Cancel at least 12 hours before class. Within 12 hours — no cancellation allowed.';
   if (m.includes('mia') || m.includes('absent'))
     return "MIA = absent without cancelling. 3 MIA = admin may revoke membership. Please cancel if you can't attend!";
   if (m.includes('password') || m.includes('login'))
@@ -1598,7 +1598,7 @@ async function getCourtBotReply(msg) {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model: 'claude-sonnet-4-20250514', max_tokens: 200,
-        system: 'You are CourtBot for Tzu Chi SEEN(Bukit Batok) Gym Tonic. Classes Mon-Fri 8:30am-4:20pm, Sat 8:30am-11am. Max 6/slot. Normal=3x/week, maintenance=2x/week. Max 1 class/day. Book current/next month. Cancel 1hr before. 3 MIA = revoke. Answer under 3 sentences.',
+        system: 'You are CourtBot for Tzu Chi SEEN(Bukit Batok) Gym Tonic. Classes Mon-Fri 8:30am-4:20pm, Sat 8:30am-11am. Max 6/slot. Normal=3x/week, maintenance=2x/week. Max 1 class/day. Book current/next month. Cancel at least 12 hours before. 3 MIA = revoke. Answer under 3 sentences.',
         messages: [{ role: 'user', content: msg }]
       })
     });
