@@ -148,8 +148,8 @@ td{padding:5px 3px;text-align:center;border:1px solid #e8eaf0;vertical-align:top
   <div class="hero-gradient">
     <div class="hero-content">
       <div class="hero-badge">🏋️ Gym Tonic · Bukit Batok</div>
-      <div class="hero-tagline" id="hero-tagline">Exercise as Medicine</div>
-      <div class="hero-sub">Your wellness journey starts here</div>
+      <div class="hero-tagline" id="hero-tagline">Move More, Feel Better!</div>
+      <div class="hero-sub" id="hero-sub">Your wellness journey starts here</div>
     </div>
   </div>
 </div>
@@ -164,6 +164,8 @@ td{padding:5px 3px;text-align:center;border:1px solid #e8eaf0;vertical-align:top
     style="color:rgba(255,255,255,.65)!important;background:rgba(255,255,255,.07)!important;border:1.5px solid rgba(255,255,255,.12)!important;border-bottom:none!important;">🗓 Timetable</div>
   <div class="tab" onclick="showTab('waitlist')" id="tab-waitlist"
     style="display:none;color:rgba(255,255,255,.65)!important;background:rgba(255,255,255,.07)!important;border:1.5px solid rgba(255,255,255,.12)!important;border-bottom:none!important;">⏳ Waitlist</div>
+  <div class="tab" onclick="showTab('info')" id="tab-info"
+    style="color:rgba(255,255,255,.65)!important;background:rgba(255,255,255,.07)!important;border:1.5px solid rgba(255,255,255,.12)!important;border-bottom:none!important;">ℹ️ Info</div>
   <div class="tab" onclick="showTab('admin')" id="tab-admin"
     style="display:none;color:rgba(255,255,255,.65)!important;background:rgba(255,255,255,.07)!important;border:1.5px solid rgba(255,255,255,.12)!important;border-bottom:none!important;">⚙️ Admin</div>
 </div>
@@ -323,7 +325,20 @@ td{padding:5px 3px;text-align:center;border:1px solid #e8eaf0;vertical-align:top
       <label>Expiry Date</label><input type="date" id="new-member-expiry">
       <button onclick="addMember()" style="width:100%;padding:12px;background:#1a5c45;color:#fff;border:none;border-radius:8px;font-size:15px;font-weight:700;font-family:Nunito,sans-serif;cursor:pointer;margin-top:4px;">Add Member</button>
     </div>
-    <div class="card"><h3>Member List</h3><div id="admin-member-list"></div></div>
+    <div class="card"><h3>Member List</h3>
+  <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
+    <input type="text" id="member-search" placeholder="🔍 Search by name..."
+      oninput="filterMemberList()"
+      style="flex:1;min-width:140px;margin:0;padding:10px 14px;font-size:14px;">
+    <select id="member-type-filter" onchange="filterMemberList()"
+      style="margin:0;padding:10px 14px;font-size:14px;min-width:160px;flex-shrink:0;">
+      <option value="all">All Members</option>
+      <option value="normal">Normal (3x/week)</option>
+      <option value="maintenance">Maintenance (2x/week)</option>
+    </select>
+  </div>
+  <div id="admin-member-list"></div>
+</div>
   </div>
 
   <div id="admin-blocks" class="admin-subsection" style="display:none">
@@ -412,6 +427,46 @@ td{padding:5px 3px;text-align:center;border:1px solid #e8eaf0;vertical-align:top
 <div id="export-area" style="position:fixed;left:-9999px;top:0;background:white;padding:20px;width:960px;"></div>
 
 
+
+
+<div class="section" id="section-info">
+  <div class="card">
+    <h3>🕐 Operation Hours</h3>
+    <div class="info-row"><span class="info-label">Monday – Friday</span><span class="info-value">8:30am – 4:20pm</span></div>
+    <div class="info-row"><span class="info-label">Saturday</span><span class="info-value">8:30am – 11:00am</span></div>
+    <div class="info-row"><span class="info-label">Sunday &amp; Public Holidays</span><span class="info-value" style="color:var(--red)">Closed</span></div>
+    <div class="info-box navy" style="margin-top:10px;">Last session starts at the last listed time slot. Please arrive on time.</div>
+  </div>
+  <div class="card">
+    <h3>📋 Booking Rules</h3>
+    <div class="info-box green"><b>Normal Members</b> — Book up to <b>3 sessions per week</b></div>
+    <div class="info-box" style="background:#fff8e1;border-color:#f9a825;color:#6b4c00;margin-top:8px;"><b>Maintenance Members</b> — Book up to <b>2 sessions per week</b></div>
+    <div style="margin-top:8px;">
+      <div class="info-row"><span class="info-label">Booking window</span><span class="info-value">Current &amp; next month</span></div>
+      <div class="info-row"><span class="info-label">Max per slot</span><span class="info-value">6 members</span></div>
+      <div class="info-row"><span class="info-label">Max per day</span><span class="info-value">1 session</span></div>
+      <div class="info-row"><span class="info-label">Basis</span><span class="info-value">1st come, 1st serve</span></div>
+    </div>
+  </div>
+  <div class="card">
+    <h3>❌ Cancellation Policy</h3>
+    <div class="info-box red">Please cancel at least <b>12 hours before</b> your session if you are unable to attend.</div>
+    <p style="font-size:14px;color:var(--text-muted);line-height:1.6;margin-top:8px;">This allows other members on the waitlist to take your slot. Late cancellations affect your fellow seniors — please be considerate! 🙏</p>
+  </div>
+  <div class="card">
+    <h3>⚠️ No-Show (MIA) Policy</h3>
+    <div class="info-row"><span class="info-label">MIA allowance</span><span class="info-value">3 times</span></div>
+    <div class="info-row"><span class="info-label">After 3 MIAs</span><span class="info-value" style="color:var(--red)">Sessions deducted</span></div>
+    <div class="info-box red" style="margin-top:8px;">If you are marked as a <b>no-show (MIA)</b>, your session balance will be deducted. After 3 MIAs, every subsequent no-show deducts a session from your account.</div>
+    <p style="font-size:14px;color:var(--text-muted);line-height:1.6;margin-top:8px;">Please always cancel in advance rather than simply not showing up — it helps everyone!</p>
+  </div>
+  <div class="card">
+    <h3>📞 Need Help?</h3>
+    <p style="font-size:14px;color:var(--text-muted);line-height:1.6;margin-bottom:12px;">If you have any issues using the booking app, please contact our staff directly.</p>
+    <div class="info-box navy">🏋️ <b>Gym Tonic · Bukit Batok</b><br>Tzu Chi Foundation Singapore<br><span style="font-size:13px;opacity:.85;">SEEN Active Ageing Programme</span></div>
+    <p style="font-size:13px;color:var(--text-muted);margin-top:8px;text-align:center;">Speak to our staff during gym hours for assistance with bookings, session queries, or account issues.</p>
+  </div>
+</div>
 
 <!-- Admin Login Modal -->
 <div class="modal-overlay" id="admin-login-modal">
@@ -738,7 +793,7 @@ function renderBookGrid() {
       const myDayBks  = allBookings.filter(b => String(b.member_id) === String(currentMember.id) && b.slot_date === ds && !b.is_mia);
       const weekDates = getWeekDatesFor(ds);
       const myWeekBks = allBookings.filter(b => String(b.member_id) === String(currentMember.id) && weekDates.includes(b.slot_date) && !b.is_mia);
-      const maxPerWeek = currentMember.member_type === 'maintenance' ? 1 : 2;
+      const maxPerWeek = currentMember.member_type === 'maintenance' ? 2 : 3;
       const weekFull   = myWeekBks.length >= maxPerWeek;
       const dayFull    = myDayBks.length >= 1; // 1 per day max
 
@@ -820,7 +875,7 @@ async function bookSlot(date, time) {
   const myWeekBks  = allBookings.filter(b =>
     String(b.member_id) === String(currentMember.id) && weekDates.includes(b.slot_date) && !b.is_mia
   );
-  const maxPerWeek = currentMember.member_type === 'maintenance' ? 1 : 2;
+  const maxPerWeek = currentMember.member_type === 'maintenance' ? 2 : 3;
   if (myWeekBks.length >= maxPerWeek) {
     showToast(`Max ${maxPerWeek} booking(s)/week for your membership type.`, 'warning'); return;
   }
@@ -906,7 +961,7 @@ async function joinWaitlist(date, time) {
   const myWeekBks  = allBookings.filter(b =>
     String(b.member_id) === String(currentMember.id) && weekDates.includes(b.slot_date) && !b.is_mia
   );
-  const maxPerWeek = currentMember.member_type === 'maintenance' ? 1 : 2;
+  const maxPerWeek = currentMember.member_type === 'maintenance' ? 2 : 3;
   if (myWeekBks.length >= maxPerWeek) {
     showToast(`Max ${maxPerWeek} booking(s)/week for your membership type.`, 'warning'); return;
   }
@@ -1397,10 +1452,10 @@ function renderAdminMembers() {
   const list = document.getElementById('admin-member-list'); if (!list) return;
   list.innerHTML = allMembers.map(m => {
     const mia = allBookings.filter(b => String(b.member_id) === String(m.id) && b.is_mia).length;
-    return `<div class="booking-item">
+    return `<div class="booking-item admin-member-item" data-name="${(m.name||'').toLowerCase()}" data-type="${m.member_type||'normal'}">
       <div class="booking-info">
         <div class="booking-time">${m.name}</div>
-        <div class="booking-day">${m.member_type} | Bal:${m.balance_sessions ?? '∞'} | Exp:${m.expiry_date || '-'} | MIA:${mia}</div>
+        <div class="booking-day">${m.member_type==='maintenance'?'🟡 Maintenance (2x/week)':'🟢 Normal (3x/week)'} | Bal:${m.balance_sessions ?? '∞'} | Exp:${m.expiry_date || '-'} | MIA:${mia}</div>
       </div>
       <div style="display:flex;gap:4px">
         <button class="btn btn-outline btn-sm" onclick="openEditMember(${m.id})">Edit</button>
@@ -1543,7 +1598,7 @@ async function getCourtBotReply(msg) {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model: 'claude-sonnet-4-20250514', max_tokens: 200,
-        system: 'You are CourtBot for Tzu Chi SEEN(Bukit Batok) Gym Tonic. Classes Mon-Fri 8:30am-4:20pm, Sat 8:30am-11am. Max 6/slot. Normal=2x/week, maintenance=1x/week. Max 1 class/day. Book current/next month. Cancel 1hr before. 3 MIA = revoke. Answer under 3 sentences.',
+        system: 'You are CourtBot for Tzu Chi SEEN(Bukit Batok) Gym Tonic. Classes Mon-Fri 8:30am-4:20pm, Sat 8:30am-11am. Max 6/slot. Normal=3x/week, maintenance=2x/week. Max 1 class/day. Book current/next month. Cancel 1hr before. 3 MIA = revoke. Answer under 3 sentences.',
         messages: [{ role: 'user', content: msg }]
       })
     });
@@ -1576,6 +1631,7 @@ function showTab(name) {
   if (name === 'timetable') renderTimetable();
   if (name === 'waitlist')  renderMyWaitlist();
   if (name === 'admin' && typeof adminLoggedIn !== 'undefined' && adminLoggedIn) renderAdminSections();
+  if (name === 'info') { /* static section, nothing to render */ }
 }
 function closeModal(id) { document.getElementById(id).classList.remove('open'); }
 function showToast(msg, type = '') {
@@ -1599,6 +1655,27 @@ function showToast(msg, type = '') {
 loadAll();
 
 
+
+// ===================== ADMIN MEMBER FILTER =====================
+function filterMemberList() {
+  var search = (document.getElementById('member-search')||{value:''}).value.toLowerCase().trim();
+  var typeFilter = (document.getElementById('member-type-filter')||{value:'all'}).value;
+  var list = document.getElementById('admin-member-list');
+  if (!list) return;
+  var items = list.querySelectorAll('.admin-member-item');
+  var count = 0;
+  items.forEach(function(el) {
+    var nameMatch = !search || (el.dataset.name||'').includes(search);
+    var typeMatch = typeFilter === 'all' || (el.dataset.type||'') === typeFilter;
+    el.style.display = (nameMatch && typeMatch) ? '' : 'none';
+    if (nameMatch && typeMatch) count++;
+  });
+  var noMsg = list.querySelector('.no-result-msg');
+  if (count === 0 && items.length > 0) {
+    if (!noMsg) { var d=document.createElement('div'); d.className='no-result-msg'; d.style.cssText='text-align:center;padding:20px;color:var(--text-muted);font-size:14px;'; d.textContent='No members found.'; list.appendChild(d); }
+  } else { if (noMsg) noMsg.remove(); }
+}
+
 // ===================== TRIPLE-TAP on Gym Tonic logo → Admin Login =====================
 (function() {
   var taps = 0, resetTimer;
@@ -1621,6 +1698,27 @@ loadAll();
     handleTap(e);
   });
 })();
+
+// ===================== RANDOM HEALTH QUOTE =====================
+(function() {
+  var quotes = [
+    "Move more, feel better, live longer! 🌈",
+    "Every step counts — keep showing up! 💪",
+    "Strong body, happy heart. You've got this! 🌟",
+    "Age is just a number. Keep moving! 🏋️",
+    "Small steps lead to big changes. Well done! 👏",
+    "Your health is your greatest wealth. 🌿",
+    "Consistency is the key to a healthier you! 🗝️",
+    "You are never too old to feel great! ✨",
+    "A little exercise goes a long way. Keep it up! 🎉",
+    "Stronger every day — one session at a time! 💫",
+    "Show up for yourself today. You deserve it! 🌸",
+    "Healthy habits, happy life. See you at the gym! 😊",
+  ];
+  var tagline = document.getElementById('hero-tagline');
+  if (tagline) tagline.textContent = quotes[Math.floor(Math.random() * quotes.length)];
+})();
+
 </script>
 </body>
 </html>
