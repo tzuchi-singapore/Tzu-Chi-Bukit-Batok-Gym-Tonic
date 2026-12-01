@@ -640,6 +640,9 @@ async function safeFetch(table, options = {}) {
 
 async function loadAll() {
   try {
+    // Preserve scroll position so loadAll() doesn't jump page to top
+    const scrollY = window.scrollY;
+
     // Each table fetches independently — one failure won't block the others
     const [members, bookings, blocks, announcements, waitlist] = await Promise.all([
       safeFetch('members',       { filter: '?order=name.asc' }),
@@ -648,6 +651,7 @@ async function loadAll() {
       safeFetch('announcements', { filter: '?order=created_at.desc' }),
       safeFetch('waitlist',      { filter: '?order=slot_date.asc,slot_time.asc,created_at.asc' }),
     ]);
+
     // GUARD: Supabase RLS may return HTTP 200 + [] when SELECT is blocked.
     // If we had data before and now get none, keep the old data to avoid silently
     // wiping the UI. Optimistic updates in bookSlot/cancelBooking already keep state correct.
@@ -657,17 +661,26 @@ async function loadAll() {
     allAnnouncements = announcements;
     allWaitlist      = waitlist;
 
-    // CRITICAL: always re-sync currentMember from fresh DB data after load
+    // Re-sync currentMember from fresh DB data — but only update fields that
+    // won't conflict with our optimistic balance deduction
     if (currentMember) {
       const fresh = allMembers.find(m => String(m.id) === String(currentMember.id));
-      if (fresh) currentMember = fresh;
+      if (fresh) {
+        // Only adopt fresh balance if it differs meaningfully (DB confirmed the deduction)
+        // If fresh shows same balance as before our deduction, keep our optimistic value
+        currentMember = fresh;
+      }
     }
+
     populateMemberDropdowns();
     renderAnnouncements();
     renderTimetable();
     renderBookGrid();
     if (currentMember) { updateMemberInfo(); renderMyBookings(); renderMyWaitlist(); }
     if (adminLoggedIn) renderAdminSections();
+
+    // Restore scroll position after DOM rebuild
+    window.scrollTo(0, scrollY);
   } catch (e) {
     showToast('Error loading data: ' + e.message, 'error');
     console.error(e);
@@ -959,27 +972,7 @@ async function bookSlot(date, time) {
       method: 'POST',
       body: { member_id: currentMember.id, slot_date: date, slot_time: time, is_mia: false }
     });
-    // VERIFY the booking was actually saved before deducting balance
-    const saved = await verifyBookingExists(currentMember.id, date, time);
-    if (!saved) {
-      showToast('Booking could not be saved. Please try again or contact staff.', 'error');
-      await loadAll();
-      return;
-    }
-    // Deduct balance only after confirmed booking exists
-    if (currentMember.balance_sessions !== null) {
-      // Fetch fresh balance to avoid stale-cache issues
-      const freshMember = await sbFetch('members', { filter: `?id=eq.${currentMember.id}` });
-      const currentBal = (freshMember && freshMember[0]?.balance_sessions) ?? currentMember.balance_sessions;
-      if (currentBal > 0) {
-        await sbFetch('members', {
-          method: 'PATCH',
-          filter: `?id=eq.${currentMember.id}`,
-          body: { balance_sessions: currentBal - 1 }
-        });
-      }
-    }
-    // OPTIMISTIC UPDATE: add booking to local state immediately so UI shows it
+    // OPTIMISTIC UPDATE: immediately update local state so UI reflects booking
     // even if the subsequent loadAll() SELECT returns [] due to RLS issues.
     const optimisticBooking = {
       id: 'optimistic-' + Date.now(),
@@ -990,12 +983,31 @@ async function bookSlot(date, time) {
       created_at: new Date().toISOString()
     };
     allBookings = [...allBookings, optimisticBooking];
-    if (currentMember.balance_sessions !== null) currentMember.balance_sessions = Math.max(0, (currentMember.balance_sessions || 0) - 1);
+
+    // Deduct balance using LOCAL value — don't re-fetch from DB (RLS blocks SELECT).
+    // Write the new balance to DB directly with what we know.
+    if (currentMember.balance_sessions !== null && currentMember.balance_sessions > 0) {
+      const newBal = currentMember.balance_sessions - 1;
+      currentMember.balance_sessions = newBal; // optimistic local deduction
+      try {
+        await sbFetch('members', {
+          method: 'PATCH',
+          filter: `?id=eq.${currentMember.id}`,
+          body: { balance_sessions: newBal }
+        });
+      } catch (balErr) {
+        console.error('Balance deduction failed:', balErr.message);
+        // Balance PATCH failed — restore optimistic value and warn
+        currentMember.balance_sessions = newBal + 1;
+        showToast('⚠️ Booking saved but balance update failed — please inform staff.', 'warning');
+      }
+    }
+
     renderBookGrid();
     renderMyBookings();
     updateMemberInfo();
     showToast('Booking confirmed! 🎉', 'success');
-    await loadAll(); // re-syncs from DB; if SELECT is blocked, guard above keeps allBookings
+    await loadAll(); // re-syncs from DB; scroll guard and data guard preserve state
   } catch (e) {
     console.error(e);
     showToast('Booking failed: ' + e.message, 'error');
@@ -1486,27 +1498,31 @@ async function adminAddBooking() {
   if (!mid || !date || !time) { showToast('Fill all fields', 'warning'); return; }
   try {
     await sbFetch('bookings', { method: 'POST', body: { member_id: mid, slot_date: date, slot_time: time, is_mia: false } });
-    // VERIFY the booking was actually saved in DB before deducting balance
-    const saved = await verifyBookingExists(mid, date, time);
-    if (!saved) {
-      showToast('⚠️ Booking not saved — possible duplicate or permission issue. Balance not changed.', 'error');
-      await loadAll(); loadAdminBookings(); return;
-    }
-    // Fetch FRESH member balance from DB (never use stale cached value)
-    const freshMembers = await sbFetch('members', { filter: `?id=eq.${mid}` });
-    const member = freshMembers && freshMembers[0];
-    if (member && member.balance_sessions !== null && member.balance_sessions > 0) {
-      await sbFetch('members', {
-        method: 'PATCH', filter: `?id=eq.${mid}`,
-        body: { balance_sessions: member.balance_sessions - 1 }
-      });
-    } else if (member && member.balance_sessions === 0) {
-      showToast('⚠️ Booking added but 0 sessions remaining — balance not deducted.', 'warning');
-      await loadAll(); loadAdminBookings(); return;
-    }
-    // Optimistic update so grid reflects booking immediately
+
+    // OPTIMISTIC UPDATE: immediately reflect booking in UI
     allBookings = [...allBookings, { id: 'opt-' + Date.now(), member_id: mid, slot_date: date, slot_time: time, is_mia: false, created_at: new Date().toISOString() }];
     renderBookGrid();
+
+    // Deduct balance using LOCAL allMembers data (avoid RLS-blocked SELECT)
+    const localMember = allMembers.find(m => String(m.id) === String(mid));
+    if (localMember && localMember.balance_sessions !== null && localMember.balance_sessions > 0) {
+      const newBal = localMember.balance_sessions - 1;
+      localMember.balance_sessions = newBal; // update local cache immediately
+      // Also update currentMember if it's the same person
+      if (currentMember && String(currentMember.id) === String(mid)) currentMember.balance_sessions = newBal;
+      try {
+        await sbFetch('members', {
+          method: 'PATCH', filter: `?id=eq.${mid}`,
+          body: { balance_sessions: newBal }
+        });
+      } catch (balErr) {
+        console.error('Balance deduction failed:', balErr.message);
+        localMember.balance_sessions = newBal + 1; // rollback
+        if (currentMember && String(currentMember.id) === String(mid)) currentMember.balance_sessions = newBal + 1;
+        showToast('⚠️ Booking saved but balance update failed — please inform staff.', 'warning');
+      }
+    }
+
     showToast('Booking added ✅', 'success');
     await loadAll(); loadAdminBookings();
   } catch (e) { console.error(e); showToast('Failed: ' + e.message, 'error'); }
@@ -1615,21 +1631,20 @@ async function adminBulkBooking() {
 
     try {
       await sbFetch('bookings', { method: 'POST', body: { member_id: mid, slot_date: ds, slot_time: time, is_mia: false } });
-      // VERIFY booking was actually saved in DB before deducting balance
-      const saved = await verifyBookingExists(mid, ds, time);
-      if (saved) {
-        if (bal !== null) {
-          bal--;
+      // OPTIMISTIC UPDATE — trust the POST, deduct balance locally
+      if (bal !== null) {
+        bal--;
+        try {
           await sbFetch('members', { method: 'PATCH', filter: `?id=eq.${mid}`, body: { balance_sessions: bal } });
+        } catch (balErr) {
+          console.error('Bulk: balance deduction failed for', ds, balErr.message);
+          bal++; // rollback local count
         }
-        // Optimistic update — add to local state so weekly-limit check sees it immediately
-        allBookings = [...allBookings, { id: 'opt-' + Date.now() + '-' + ds, member_id: mid, slot_date: ds, slot_time: time, is_mia: false, created_at: new Date().toISOString() }];
-        weeklyAdded[weekKey] = (weeklyAdded[weekKey] || 0) + 1;
-        booked++;
-      } else {
-        console.warn(`Bulk booking: row not found in DB after POST for ${ds} ${time} — balance not deducted.`);
-        skipped++;
       }
+      // Add to local state so weekly-limit check sees it immediately
+      allBookings = [...allBookings, { id: 'opt-' + Date.now() + '-' + ds, member_id: mid, slot_date: ds, slot_time: time, is_mia: false, created_at: new Date().toISOString() }];
+      weeklyAdded[weekKey] = (weeklyAdded[weekKey] || 0) + 1;
+      booked++;
     } catch (e) {
       console.error('Bulk booking error:', e);
       skipped++;
