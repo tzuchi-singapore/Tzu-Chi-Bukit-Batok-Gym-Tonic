@@ -691,9 +691,9 @@ td { padding: 5px 3px; text-align: center; border: 1px solid #e8eaf0; vertical-a
     <p style="text-align:center;color:var(--text-muted);font-size:13px;margin-bottom:20px;font-weight:500;">Enter admin password to continue</p>
     <label id="lbl-admin-pass">Admin Password</label>
     <input type="password" id="admin-pass-input" placeholder="Enter password"
-      onkeydown="if(event.key==='Enter')doAdminLogin()">
+      onkeydown="if(event.key==='Enter')submitAdminLogin()">
     <div style="display:flex;gap:10px;margin-top:4px;">
-      <button onclick="doAdminLogin()"
+      <button onclick="submitAdminLogin()"
         style="flex:1;padding:14px;background:var(--navy-mid);color:#fff;border:none;border-radius:var(--r-sm);font-size:15px;font-weight:700;cursor:pointer;font-family:'Inter',sans-serif;">
         🔓 Login
       </button>
